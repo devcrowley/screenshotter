@@ -1,5 +1,6 @@
 # App screenshots
 Screenshots/
+.specstory/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
