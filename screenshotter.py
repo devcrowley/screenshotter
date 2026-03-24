@@ -30,6 +30,7 @@ SCREENSHOTS_DIR = os.path.join(BASE_DIR, "Screenshots")
 DEFAULT_CONFIG: dict = {
     "minutes": "",
     "seconds": "30",
+    "jpeg_quality": "80",
     "visual_confirmation": True,
     "open_on_startup": True,
 }
@@ -90,7 +91,7 @@ def make_tray_icon() -> Image.Image:
 # Screenshot helper
 # ---------------------------------------------------------------------------
 
-def take_screenshot() -> str:
+def take_screenshot(quality: int = 80) -> str:
     """Capture all monitors, save as JPEG, return timestamp string."""
     os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -101,7 +102,7 @@ def take_screenshot() -> str:
         monitor = sct.monitors[0]
         raw = sct.grab(monitor)
         img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-        img.save(filename, "JPEG", quality=80)
+        img.save(filename, "JPEG", quality=quality)
 
     return timestamp
 
@@ -163,27 +164,36 @@ class ScreenshotterApp:
             row=1, column=1, sticky="w", **pad
         )
 
+        # ── JPEG quality ─────────────────────────────────────────────
+        ttk.Label(frame, text="JPEG quality (1-95):").grid(
+            row=2, column=0, sticky="w", **pad
+        )
+        self.quality_var = tk.StringVar(value=self.config.get("jpeg_quality", "80"))
+        ttk.Entry(frame, textvariable=self.quality_var, width=10).grid(
+            row=2, column=1, sticky="w", **pad
+        )
+
         # ── Options ──────────────────────────────────────────────────
         self.visual_var = tk.BooleanVar(value=self.config.get("visual_confirmation", True))
         ttk.Checkbutton(
             frame,
             text="Visual confirmation of screenshot",
             variable=self.visual_var,
-        ).grid(row=2, column=0, columnspan=2, sticky="w", **pad)
+        ).grid(row=3, column=0, columnspan=2, sticky="w", **pad)
 
         # ── Start / Pause button ─────────────────────────────────────
         self.start_btn = ttk.Button(frame, text="Start", width=18, command=self._toggle_running)
-        self.start_btn.grid(row=3, column=0, columnspan=2, pady=(8, 4))
+        self.start_btn.grid(row=4, column=0, columnspan=2, pady=(8, 4))
 
         # ── Status label ─────────────────────────────────────────────
         self.status_var = tk.StringVar(value="Stopped")
         ttk.Label(frame, textvariable=self.status_var, foreground="gray").grid(
-            row=4, column=0, columnspan=2, pady=(0, 6)
+            row=5, column=0, columnspan=2, pady=(0, 6)
         )
 
         # ── Separator ────────────────────────────────────────────────
         ttk.Separator(frame, orient="horizontal").grid(
-            row=5, column=0, columnspan=2, sticky="ew", pady=6
+            row=6, column=0, columnspan=2, sticky="ew", pady=6
         )
 
         # ── Startup checkbox ─────────────────────────────────────────
@@ -192,16 +202,16 @@ class ScreenshotterApp:
             frame,
             text="Open window on startup",
             variable=self.startup_var,
-        ).grid(row=6, column=0, columnspan=2, sticky="w", **pad)
+        ).grid(row=7, column=0, columnspan=2, sticky="w", **pad)
 
         # ── Save Settings button ─────────────────────────────────────
         ttk.Button(frame, text="Save Settings", width=18, command=self._save_settings).grid(
-            row=7, column=0, columnspan=2, pady=(6, 2)
+            row=8, column=0, columnspan=2, pady=(6, 2)
         )
 
         # ── View Screenshots button ──────────────────────────────────
         ttk.Button(frame, text="View Screenshots", width=18, command=self._open_screenshots_folder).grid(
-            row=8, column=0, columnspan=2, pady=(2, 0)
+            row=9, column=0, columnspan=2, pady=(2, 0)
         )
 
     # ------------------------------------------------------------------
@@ -267,7 +277,11 @@ class ScreenshotterApp:
             if self._stop_event.is_set():
                 return
 
-            timestamp = take_screenshot()
+            try:
+                quality = max(1, min(95, int(self.quality_var.get().strip())))
+            except (ValueError, TypeError):
+                quality = 80
+            timestamp = take_screenshot(quality)
 
             if self.visual_var.get():
                 # Must touch Tkinter widgets from the main thread
@@ -317,6 +331,7 @@ class ScreenshotterApp:
     def _save_settings(self) -> None:
         self.config["minutes"] = self.minutes_var.get().strip()
         self.config["seconds"] = self.seconds_var.get().strip()
+        self.config["jpeg_quality"] = self.quality_var.get().strip()
         self.config["visual_confirmation"] = self.visual_var.get()
         self.config["open_on_startup"] = self.startup_var.get()
         save_config(self.config)

@@ -31,7 +31,7 @@ The compiled executable will be in the `dist` folder.
 
 ## Notes
 
-- JPEG quality is set to 80%.
+- JPEG quality is configurable from the UI (1-95). It defaults to 80 and is saved between sessions.
 - The app captures whatever monitors Windows considers active at the time of the screenshot. Monitors in sleep mode may not appear depending on your driver configuration.
 
 
