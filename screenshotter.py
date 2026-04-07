@@ -251,12 +251,16 @@ class ScreenshotterApp:
         self.start_btn.config(text="Pause")
         self._set_status(f"Running — every {interval}s")
         threading.Thread(target=self._screenshot_loop, daemon=True).start()
+        if self.tray_icon is not None:
+            self.tray_icon.update_menu()
 
     def _stop_timer(self) -> None:
         self.running = False
         self._stop_event.set()
         self.start_btn.config(text="Start")
         self._set_status("Stopped")
+        if self.tray_icon is not None:
+            self.tray_icon.update_menu()
 
     def _set_status(self, msg: str) -> None:
         self.status_var.set(msg)
@@ -288,6 +292,19 @@ class ScreenshotterApp:
                 self.root.after(0, lambda ts=timestamp: self._show_toast(ts))
 
     # ------------------------------------------------------------------
+    # Manual screenshot (tray "Take Screenshot Now")
+    # ------------------------------------------------------------------
+
+    def _manual_screenshot(self) -> None:
+        try:
+            quality = max(1, min(95, int(self.quality_var.get().strip())))
+        except (ValueError, TypeError):
+            quality = 80
+        timestamp = take_screenshot(quality)
+        if self.visual_var.get():
+            self.root.after(0, lambda ts=timestamp: self._show_toast(ts))
+
+    # ------------------------------------------------------------------
     # Toast notification
     # ------------------------------------------------------------------
 
@@ -300,9 +317,9 @@ class ScreenshotterApp:
         lbl = tk.Label(
             toast,
             text=f"Screenshot Taken: {timestamp}",
-            bg="#1e1e1e",
-            fg="#ffffff",
-            font=("Segoe UI", 10),
+            bg="#eeff00",
+            fg="#830000",
+            font=("Segoe UI", 20),
             padx=14,
             pady=8,
         )
@@ -368,6 +385,9 @@ class ScreenshotterApp:
             else:
                 self.root.after(0, self._start_timer)
 
+        def on_screenshot_now(icon, item) -> None:      # noqa: ARG001
+            threading.Timer(0.5, self._manual_screenshot).start()
+
         def on_open(icon, item) -> None:                # noqa: ARG001
             self.root.after(0, self._show_window)
 
@@ -379,6 +399,7 @@ class ScreenshotterApp:
                 lambda item: "Stop" if self.running else "Start",  # dynamic label
                 on_start_stop,
             ),
+            pystray.MenuItem("Take Screenshot Now", on_screenshot_now),
             pystray.MenuItem("Open UI", on_open),
             pystray.MenuItem("Exit", on_exit),
         )
