@@ -343,7 +343,11 @@ class ScreenshotterApp:
 
     def _open_screenshots_folder(self) -> None:
         os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
-        os.startfile(SCREENSHOTS_DIR)
+        if sys.platform == "win32":
+            os.startfile(SCREENSHOTS_DIR)
+        else:
+            import subprocess
+            subprocess.Popen(["xdg-open", SCREENSHOTS_DIR])
 
     def _save_settings(self) -> None:
         self.config["minutes"] = self.minutes_var.get().strip()
