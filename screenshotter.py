@@ -7,7 +7,7 @@ import os
 import sys
 from datetime import datetime
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 import mss
 import pystray
 
@@ -32,8 +32,15 @@ DEFAULT_CONFIG: dict = {
     "seconds": "30",
     "jpeg_quality": "80",
     "visual_confirmation": True,
+    "skip_duplicates": False,
     "open_on_startup": True,
 }
+
+# Downscale factor and mean-pixel-difference threshold used for duplicate detection.
+# At 10% scale a blinking cursor produces a mean diff well below 0.1;
+# meaningful content changes (text edits, page scrolls) produce values above 1.0.
+_COMPARISON_SCALE: float = 0.1
+_DIFF_THRESHOLD: float = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -88,23 +95,37 @@ def make_tray_icon() -> Image.Image:
 
 
 # ---------------------------------------------------------------------------
-# Screenshot helper
+# Screenshot helpers
 # ---------------------------------------------------------------------------
 
-def take_screenshot(quality: int = 80) -> str:
-    """Capture all monitors, save as JPEG, return timestamp string."""
+def _capture_image() -> Image.Image:
+    """Capture all monitors and return a PIL Image (not yet saved)."""
+    with mss.mss() as sct:
+        monitor = sct.monitors[0]
+        raw = sct.grab(monitor)
+        return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+
+def _save_screenshot(img: Image.Image, quality: int = 80) -> str:
+    """Save a captured PIL Image as a JPEG and return the timestamp string."""
     os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     filename = os.path.join(SCREENSHOTS_DIR, f"{timestamp}.jpg")
-
-    with mss.mss() as sct:
-        # monitors[0] is the virtual bounding box that covers all monitors
-        monitor = sct.monitors[0]
-        raw = sct.grab(monitor)
-        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-        img.save(filename, "JPEG", quality=quality)
-
+    img.save(filename, "JPEG", quality=quality)
     return timestamp
+
+
+def _is_significantly_different(img_a: Image.Image, img_b: Image.Image) -> bool:
+    """Return True if the two images differ enough to be worth saving."""
+    w, h = img_a.size
+    small_w = max(1, int(w * _COMPARISON_SCALE))
+    small_h = max(1, int(h * _COMPARISON_SCALE))
+    a = img_a.resize((small_w, small_h), Image.Resampling.LANCZOS)
+    b = img_b.resize((small_w, small_h), Image.Resampling.LANCZOS)
+    diff = ImageChops.difference(a, b)
+    stat = ImageStat.Stat(diff)
+    mean_diff = sum(stat.mean) / len(stat.mean)
+    return mean_diff >= _DIFF_THRESHOLD
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +138,7 @@ class ScreenshotterApp:
         self.config = load_config()
         self.running = False
         self._stop_event = threading.Event()
+        self._prev_image: Image.Image | None = None
 
         # Build the main Tkinter window
         self.root = tk.Tk()
@@ -181,19 +203,26 @@ class ScreenshotterApp:
             variable=self.visual_var,
         ).grid(row=3, column=0, columnspan=2, sticky="w", **pad)
 
+        self.skip_dupes_var = tk.BooleanVar(value=self.config.get("skip_duplicates", False))
+        ttk.Checkbutton(
+            frame,
+            text="Skip duplicate screenshots",
+            variable=self.skip_dupes_var,
+        ).grid(row=4, column=0, columnspan=2, sticky="w", **pad)
+
         # ── Start / Pause button ─────────────────────────────────────
         self.start_btn = ttk.Button(frame, text="Start", width=18, command=self._toggle_running)
-        self.start_btn.grid(row=4, column=0, columnspan=2, pady=(8, 4))
+        self.start_btn.grid(row=5, column=0, columnspan=2, pady=(8, 4))
 
         # ── Status label ─────────────────────────────────────────────
         self.status_var = tk.StringVar(value="Stopped")
         ttk.Label(frame, textvariable=self.status_var, foreground="gray").grid(
-            row=5, column=0, columnspan=2, pady=(0, 6)
+            row=6, column=0, columnspan=2, pady=(0, 6)
         )
 
         # ── Separator ────────────────────────────────────────────────
         ttk.Separator(frame, orient="horizontal").grid(
-            row=6, column=0, columnspan=2, sticky="ew", pady=6
+            row=7, column=0, columnspan=2, sticky="ew", pady=6
         )
 
         # ── Startup checkbox ─────────────────────────────────────────
@@ -202,16 +231,16 @@ class ScreenshotterApp:
             frame,
             text="Open window on startup",
             variable=self.startup_var,
-        ).grid(row=7, column=0, columnspan=2, sticky="w", **pad)
+        ).grid(row=8, column=0, columnspan=2, sticky="w", **pad)
 
         # ── Save Settings button ─────────────────────────────────────
         ttk.Button(frame, text="Save Settings", width=18, command=self._save_settings).grid(
-            row=8, column=0, columnspan=2, pady=(6, 2)
+            row=9, column=0, columnspan=2, pady=(6, 2)
         )
 
         # ── View Screenshots button ──────────────────────────────────
         ttk.Button(frame, text="View Screenshots", width=18, command=self._open_screenshots_folder).grid(
-            row=9, column=0, columnspan=2, pady=(2, 0)
+            row=10, column=0, columnspan=2, pady=(2, 0)
         )
 
     # ------------------------------------------------------------------
@@ -257,6 +286,7 @@ class ScreenshotterApp:
     def _stop_timer(self) -> None:
         self.running = False
         self._stop_event.set()
+        self._prev_image = None  # reset so the next session starts fresh
         self.start_btn.config(text="Start")
         self._set_status("Stopped")
         if self.tray_icon is not None:
@@ -285,7 +315,16 @@ class ScreenshotterApp:
                 quality = max(1, min(95, int(self.quality_var.get().strip())))
             except (ValueError, TypeError):
                 quality = 80
-            timestamp = take_screenshot(quality)
+
+            img = _capture_image()
+
+            if self.skip_dupes_var.get() and self._prev_image is not None:
+                if not _is_significantly_different(img, self._prev_image):
+                    self._prev_image = img
+                    continue  # nothing meaningful changed; skip saving
+
+            self._prev_image = img
+            timestamp = _save_screenshot(img, quality)
 
             if self.visual_var.get():
                 # Must touch Tkinter widgets from the main thread
@@ -300,7 +339,8 @@ class ScreenshotterApp:
             quality = max(1, min(95, int(self.quality_var.get().strip())))
         except (ValueError, TypeError):
             quality = 80
-        timestamp = take_screenshot(quality)
+        img = _capture_image()
+        timestamp = _save_screenshot(img, quality)
         if self.visual_var.get():
             self.root.after(0, lambda ts=timestamp: self._show_toast(ts))
 
@@ -354,6 +394,7 @@ class ScreenshotterApp:
         self.config["seconds"] = self.seconds_var.get().strip()
         self.config["jpeg_quality"] = self.quality_var.get().strip()
         self.config["visual_confirmation"] = self.visual_var.get()
+        self.config["skip_duplicates"] = self.skip_dupes_var.get()
         self.config["open_on_startup"] = self.startup_var.get()
         save_config(self.config)
         self.status_var.set("Settings saved.")

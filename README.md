@@ -9,6 +9,7 @@ Screenshotter is a small desktop utility that captures your entire desktop at a 
 - Screenshots are saved to a `Screenshots` folder next to the executable, named by date and time
 - Runs quietly in the system tray with a right-click menu for quick access
 - Optional brief on-screen confirmation each time a screenshot is taken
+- Optional duplicate skipping — if nothing meaningful has changed on screen since the last screenshot, the capture is discarded
 - Settings are remembered between sessions
 
 ## Usage
@@ -50,6 +51,7 @@ The app runs on Linux with a few things worth knowing:
 ## Notes
 
 - JPEG quality is configurable from the UI (1-95). It defaults to 80 and is saved between sessions.
+- The "Skip duplicate screenshots" option compares each capture to the previous one before saving. It downscales both images to 10% of their original size and measures the average pixel difference. Minor changes like a blinking cursor or a clock update are ignored; visible content changes like document edits, page scrolls, or new windows will trigger a save. Manual screenshots taken from the tray menu always save regardless of this setting.
 - The app captures whatever monitors the OS considers active at the time of the screenshot. Monitors in sleep mode may not appear depending on your driver configuration.
 
 
